@@ -8,6 +8,8 @@ class TimestepEmbedding(nn.Module):
     def __init__(self, embedding_dim):
         super().__init__()
 
+        self.embedding_dim = embedding_dim
+
         self.network = nn.Sequential(
             nn.Linear(embedding_dim, embedding_dim),
             nn.SiLU(),
@@ -16,20 +18,31 @@ class TimestepEmbedding(nn.Module):
 
     def forward(self, timestep):
 
-        half_dim =  embedding_dim = self.network[0].in_features // 2
+        half_dim = self.embedding_dim // 2
 
         frequencies = torch.exp(
             -torch.arange(
                 half_dim,
                 device=timestep.device,
                 dtype=torch.float32
-            ) * (torch.log(torch.tensor(10000.0, device=timestep.device)) / max(half_dim - 1, 1))
+            ) * (
+                torch.log(torch.tensor(
+                    10000.0,
+                    device=timestep.device
+                )) / max(half_dim - 1, 1)
+            )
         )
 
-        angles = timestep.float().unsqueeze(1) * frequencies.unsqueeze(0)
+        angles = (
+            timestep.float().unsqueeze(1)
+            * frequencies.unsqueeze(0)
+        )
 
         embedding = torch.cat(
-            [torch.sin(angles), torch.cos(angles)],
+            [
+                torch.sin(angles),
+                torch.cos(angles)
+            ],
             dim=1
         )
 
@@ -40,16 +53,21 @@ class ActionConditionedDiT(nn.Module):
 
     def __init__(
         self,
-        latent_dim=32,
+        latent_dim=128,
         action_dim=4,
         sequence_length=4,
-        hidden_dim=128,
-        num_heads=4,
-        num_layers=3
+        hidden_dim=256,
+        num_heads=8,
+        num_layers=4
     ):
         super().__init__()
 
-        self.latent_projection = nn.Linear(latent_dim, hidden_dim)
+        self.latent_dim = latent_dim
+
+        self.latent_projection = nn.Linear(
+            latent_dim,
+            hidden_dim
+        )
 
         self.action_embedding = nn.Sequential(
             nn.Linear(action_dim, hidden_dim),
@@ -57,13 +75,22 @@ class ActionConditionedDiT(nn.Module):
             nn.Linear(hidden_dim, hidden_dim)
         )
 
-        self.time_embedding = TimestepEmbedding(hidden_dim)
-
-        self.position_embedding = nn.Parameter(
-            torch.randn(1, sequence_length + 1, hidden_dim) * 0.02
+        self.time_embedding = TimestepEmbedding(
+            hidden_dim
         )
 
-        self.noisy_target_projection = nn.Linear(latent_dim, hidden_dim)
+        self.position_embedding = nn.Parameter(
+            torch.randn(
+                1,
+                sequence_length + 1,
+                hidden_dim
+            ) * 0.02
+        )
+
+        self.noisy_target_projection = nn.Linear(
+            latent_dim,
+            hidden_dim
+        )
 
         encoder_layer = nn.TransformerEncoderLayer(
             d_model=hidden_dim,
@@ -80,44 +107,55 @@ class ActionConditionedDiT(nn.Module):
             num_layers=num_layers
         )
 
-        self.output_norm = nn.LayerNorm(hidden_dim)
+        self.output_norm = nn.LayerNorm(
+            hidden_dim
+        )
 
         self.noise_prediction = nn.Linear(
             hidden_dim,
             latent_dim
         )
 
-    def forward(self, previous_latents, action, timestep, noisy_target):
+    def forward(
+        self,
+        previous_latents,
+        action,
+        timestep,
+        noisy_target
+    ):
 
-        # Encode previous latent frames
-        context = self.latent_projection(previous_latents)
+        context = self.latent_projection(
+            previous_latents
+        )
 
-        # Encode action
-        action_embedding = self.action_embedding(action)
+        action_embedding = self.action_embedding(
+            action
+        )
 
-        # Encode diffusion timestep
-        time_embedding = self.time_embedding(timestep)
+        time_embedding = self.time_embedding(
+            timestep
+        )
 
-        # Encode noisy target
-        target = self.noisy_target_projection(noisy_target)
+        target = self.noisy_target_projection(
+            noisy_target
+        )
 
-        # Combine action and timestep conditioning
         condition = action_embedding + time_embedding
 
         target = target + condition
 
-        # Combine previous frames and noisy target
         tokens = torch.cat(
-            [context, target.unsqueeze(1)],
+            [
+                context,
+                target.unsqueeze(1)
+            ],
             dim=1
         )
 
         tokens = tokens + self.position_embedding
 
-        # Transformer processing
         output = self.transformer(tokens)
 
-        # Predict noise for the target latent
         predicted_noise = self.noise_prediction(
             self.output_norm(output[:, -1, :])
         )
@@ -127,12 +165,25 @@ class ActionConditionedDiT(nn.Module):
 
 if __name__ == "__main__":
 
-    model = ActionConditionedDiT()
+    model = ActionConditionedDiT(
+        latent_dim=128,
+        action_dim=4,
+        sequence_length=4
+    )
 
-    previous_latents = torch.randn(2, 4, 32)
+    previous_latents = torch.randn(
+        2, 4, 128
+    )
+
     action = torch.randn(2, 4)
-    timestep = torch.randint(0, 1000, (2,))
-    noisy_target = torch.randn(2, 32)
+
+    timestep = torch.randint(
+        0, 1000, (2,)
+    )
+
+    noisy_target = torch.randn(
+        2, 128
+    )
 
     predicted_noise = model(
         previous_latents,
@@ -141,8 +192,12 @@ if __name__ == "__main__":
         noisy_target
     )
 
-    print("WorldForge DiT Model Created!")
+    print("WorldForge Upgraded DiT Model Created!")
     print("Input latent shape:", previous_latents.shape)
     print("Action shape:", action.shape)
     print("Predicted noise shape:", predicted_noise.shape)
-    print("Total parameters:", sum(p.numel() for p in model.parameters()))
+
+    print(
+        "Total parameters:",
+        sum(p.numel() for p in model.parameters())
+    )

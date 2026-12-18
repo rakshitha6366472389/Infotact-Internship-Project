@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 function WorldCanvas() {
   const canvasRef = useRef(null);
   const videoRef = useRef(null);
+  const dataChannelRef = useRef(null);
 
   const [status, setStatus] = useState("Connecting...");
   const [currentAction, setCurrentAction] = useState("IDLE");
@@ -21,11 +22,29 @@ function WorldCanvas() {
           direction: "recvonly"
         });
 
+        // Create WebRTC DataChannel
+        const dataChannel = pc.createDataChannel("actions");
+
+        dataChannelRef.current = dataChannel;
+
+        dataChannel.onopen = () => {
+          console.log("Action DataChannel connected!");
+          if (active) setStatus("Connected");
+        };
+
+        dataChannel.onclose = () => {
+          if (active) setStatus("DataChannel closed");
+        };
+
+        dataChannel.onerror = (error) => {
+          console.error("DataChannel error:", error);
+        };
+
+        // Receive video from Python
         pc.ontrack = async (event) => {
           if (!active) return;
 
           const video = videoRef.current;
-
           video.srcObject = event.streams[0];
 
           try {
@@ -41,6 +60,7 @@ function WorldCanvas() {
           }
         };
 
+        // Create WebRTC offer
         const offer = await pc.createOffer();
 
         await pc.setLocalDescription(offer);
@@ -64,6 +84,7 @@ function WorldCanvas() {
           });
         }
 
+        // Send offer to Python backend
         const response = await fetch(
           "http://127.0.0.1:8081/offer",
           {
@@ -94,7 +115,7 @@ function WorldCanvas() {
 
     startStreaming();
 
-    // Draw incoming video frames on Canvas
+    // Draw received video on Canvas
     function drawFrame() {
       const canvas = canvasRef.current;
       const video = videoRef.current;
@@ -120,7 +141,7 @@ function WorldCanvas() {
 
     drawFrame();
 
-    // Keyboard controls
+    // Keyboard action mapping
     const keyActions = {
       w: "MOVE_FORWARD",
       a: "TURN_LEFT",
@@ -128,30 +149,28 @@ function WorldCanvas() {
       d: "TURN_RIGHT"
     };
 
-    async function sendAction(action) {
-      if (!active) return;
+    // Send action through DataChannel
+    function sendAction(action) {
+      const channel = dataChannelRef.current;
+
+      if (
+        !active ||
+        !channel ||
+        channel.readyState !== "open"
+      ) {
+        console.log("DataChannel is not ready");
+        return;
+      }
+
+      channel.send(
+        JSON.stringify({
+          action: action
+        })
+      );
 
       setCurrentAction(action);
 
-      try {
-        const response = await fetch(
-          "http://127.0.0.1:8081/action",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json"
-            },
-            body: JSON.stringify({ action })
-          }
-        );
-
-        if (!response.ok) {
-          throw new Error("Action request failed");
-        }
-
-      } catch (error) {
-        console.error("Action error:", error);
-      }
+      console.log("Sent action:", action);
     }
 
     function handleKeyDown(event) {
@@ -182,8 +201,15 @@ function WorldCanvas() {
 
       cancelAnimationFrame(animationId);
 
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener(
+        "keydown",
+        handleKeyDown
+      );
+
+      window.removeEventListener(
+        "keyup",
+        handleKeyUp
+      );
 
       if (pc) {
         pc.close();
@@ -192,25 +218,22 @@ function WorldCanvas() {
   }, []);
 
   return (
-    <div style={{
-      background: "#101820",
-      minHeight: "100vh",
-      color: "white",
-      textAlign: "center",
-      padding: "30px"
-    }}>
-
+    <div
+      style={{
+        background: "#101820",
+        minHeight: "100vh",
+        color: "white",
+        textAlign: "center",
+        padding: "30px"
+      }}
+    >
       <h1>WorldForge</h1>
 
       <h2>WebRTC Robot Sandbox</h2>
 
-      <p>
-        Connection Status: {status}
-      </p>
+      <p>Connection Status: {status}</p>
 
-      <p>
-        Current Robot Action: {currentAction}
-      </p>
+      <p>Current Robot Action: {currentAction}</p>
 
       <canvas
         ref={canvasRef}
@@ -240,7 +263,6 @@ function WorldCanvas() {
         <p>S - Move Backward</p>
         <p>D - Turn Right</p>
       </div>
-
     </div>
   );
 }
